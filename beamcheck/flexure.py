@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable, Optional, Sequence
 
+from .anchorage import developed_fraction
 from .materials import EPS_CU, ES, MPR_FACTOR, beta1, phi_flexure
 from .model import BOTTOM, TOP, InputError, Span
 
@@ -72,7 +73,7 @@ def section_strength(layers: Iterable[Layer], bw: float, h: float, fc: float, fy
     lo, hi = 1e-3, 10.0 * h
     if residual(lo) >= 0 or residual(hi) <= 0:
         raise InputError("The section has no flexural equilibrium; check the bars.")
-    for _ in range(200):
+    while hi - lo > 1e-9:
         mid = 0.5 * (lo + hi)
         if residual(mid) < 0:
             lo = mid
@@ -86,13 +87,22 @@ def section_strength(layers: Iterable[Layer], bw: float, h: float, fc: float, fy
     return Strength(mn=moment / 1e6, phi=phi_flexure(eps_t, fy), c=c, a=a, eps_t=eps_t)
 
 
-def layers_for(span: Span, x: float, tension_face: str, include_slab: bool = False) -> Sequence[Layer]:
-    """All bars at x, with their depth measured from the compression face."""
+def layers_for(span: Span, x: float, tension_face: str, include_slab: bool = False, developed: bool = False,
+               shifted: bool = False) -> Sequence[Layer]:
+    """All bars at x, with their depth measured from the compression face.
+
+    With developed=True, each bar counts with the share of fy that it develops at x. shifted=True also applies
+    9.7.3.3 to the tension bars.
+    """
     layers = []
     for face in (TOP, BOTTOM):
         for bar in span.bars_at(x, face):
             y = span.bar_y(bar)
-            layers.append(Layer(bar.area, span.h - y if face == tension_face else y, span.fy, bar.db))
+            area = bar.area
+            if developed:
+                area *= developed_fraction(span, bar, x, shifted and face == tension_face)
+            if area > 0:
+                layers.append(Layer(area, span.h - y if face == tension_face else y, span.fy, bar.db))
     if include_slab and tension_face == TOP:
         if span.slab_as is None:
             raise InputError(f"{span.id}: the slab steel was requested, but slab_as is not given.")
@@ -104,9 +114,11 @@ def layers_for(span: Span, x: float, tension_face: str, include_slab: bool = Fal
 
 
 def strength_at(span: Span, x: float, tension_face: str, probable: bool = False, include_slab: bool = False,
-                compression_steel: bool = True) -> Strength:
+                compression_steel: bool = True, developed: bool = False, shifted: bool = False) -> Strength:
     """Mn (or Mpr if probable) at x. The flange works in compression only for positive moment."""
-    layers = layers_for(span, x, tension_face, include_slab)
+    layers = layers_for(span, x, tension_face, include_slab, developed, shifted)
+    if developed and not any(developed_fraction(span, b, x, shifted) > 0 for b in span.bars_at(x, tension_face)):
+        return Strength(mn=0.0, phi=0.65, c=0.0, a=0.0, eps_t=0.0)
     flange = {"bf": span.bf, "hf": span.hf} if tension_face == BOTTOM and span.bf else {}
     return section_strength(layers, span.bw, span.h, span.fc, span.fy, factor=MPR_FACTOR if probable else 1.0,
                             compression_steel=compression_steel, **flange)

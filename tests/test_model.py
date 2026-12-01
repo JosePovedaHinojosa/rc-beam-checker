@@ -8,7 +8,7 @@ from beamcheck.model import BOTTOM, TOP, BarGroup, Demand, InputError, StirrupZo
     (dict(ln=0.0), "ln must be"),
     (dict(fc=float("nan")), "fc must be"),
     (dict(w_dead=-1.0), "w_dead cannot be negative"),
-    (dict(frame_type="IMF"), "only SMF"),
+    (dict(frame_type="XYZ"), "is not one of SMF, IMF"),
     (dict(bf=900.0), "both bf and hf"),
     (dict(bf=200.0, hf=150.0), "flange needs"),
     (dict(bars=(BarGroup(4, 20.0, TOP),)), "no bottom bars"),

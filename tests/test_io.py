@@ -130,7 +130,7 @@ def test_output_conversion(value, unit, expected):
 
 def test_example_runs_and_lists_what_is_not_checked(tmp_path, capsys):
     paths = [EXAMPLE / f"{name}.csv" for name in ("spans", "bars", "stirrups", "demands")]
-    assert run(paths, tmp_path) == 0
+    assert run(paths, tmp_path, "--splices", EXAMPLE / "splices.csv") == 0
     summary = {r["span_id"]: r for r in rows(tmp_path / "summary.csv")}
     assert (summary["B1"]["status"], summary["B2"]["status"]) == ("OK", "NG")
     assert float(summary["B1"]["vg_left_kN"]) == pytest.approx(189.0)
@@ -146,3 +146,32 @@ def test_slab_option_is_written_in_the_summary(files, tmp_path):
     assert (off["slab_in_mpr"], on["slab_in_mpr"]) == ("no", "yes")
     assert float(on["mpr_left_neg_kNm"]) > float(off["mpr_left_neg_kNm"])
     assert on["mpr_left_pos_kNm"] == off["mpr_left_pos_kNm"]
+
+
+def test_new_columns_and_the_splices_file(files, tmp_path):
+    spans = SPANS.replace("sds\n", "sds,d_agg,skin_spacing,core_cover_left\n").replace("1.0\n", "1.0,19,20,5\n")
+    spans = spans.replace("A,6000,300,600,40", "A,600,30,60,4")
+    bars = "span_id,face,n,db,start,embed_start,length\nA,top,4,20,hook,45,1250\nA,bottom,3,20,,,\n"
+    stirrups = "span_id,db,legs,s,closed,seismic_hooks,leg_spacing\nA,10,2,10,yes,no,21\n"
+    splices = tmp_path / "splices.csv"
+    splices.write_text("span_id,face,db,x_start,x_end,class_a\nA,bottom,20,230,360,yes\n", encoding="utf-8")
+    paths = files(spans, bars, stirrups, "span_id,x,vu_2e\nA,0,10\n")
+    span = read_spans(*paths, KGF_CM, splices)[0][0]
+    # the aggregate size and the diameters stay in mm; the other lengths are in cm
+    assert (span.d_agg, span.skin_spacing, span.core_cover_left) == (19.0, 200.0, 50.0)
+    assert (span.bars[0].start, span.bars[0].embed_start, span.bars[0].length) == ("hook", 450.0, 12500.0)
+    assert (span.bars[1].start, span.bars[1].embed_start) == (None, None)
+    assert (span.stirrups[0].seismic_hooks, span.stirrups[0].leg_spacing) == (False, 210.0)
+    assert span.demands[0].vu_2e == pytest.approx(98.0665)
+    assert (span.splices[0].x_start, span.splices[0].x_end, span.splices[0].class_a) == (2300.0, 3600.0, True)
+
+
+def test_stock_length_option(files, tmp_path):
+    bars = "span_id,face,n,db,length\nA,top,4,20,12500\nA,bottom,3,20,\n"
+    run(files(bars=bars), tmp_path / "out", "--max-bar-length", "12000")
+    assert [r["status"] for r in rows(tmp_path / "out" / "results.csv") if r["check"] == "bar_length"] == ["WARN"]
+
+
+def test_files_of_version_0_1_0_are_still_valid(files, tmp_path):
+    assert run(files(), tmp_path / "out") == 0
+    assert rows(tmp_path / "out" / "summary.csv")[0]["status"] in ("INCOMPLETE", "NG")

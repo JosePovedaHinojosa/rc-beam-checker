@@ -1,4 +1,4 @@
-"""Capacity design shear of special moment frame beams (18.6.5) and one-way shear strength (22.5).
+"""Capacity design shear (18.6.5, or 18.4.2.3 with Mn for IMF beams) and one-way shear strength (22.5).
 
 Two sway directions are followed separately:
 - sway "L": negative moment (Mpr-) at the left face and positive moment (Mpr+) at the right face;
@@ -97,11 +97,12 @@ def gravity_shear(span: Span) -> Tuple[Optional[Gravity], str]:
 
 def capacity_shear(span: Span, include_slab: bool = False, compression_steel: bool = True) -> CapacityShear:
     mpr = {}
+    probable = span.rules.capacity == "mpr"
     for side, x in (("left", 0.0), ("right", span.ln)):
         for sign, face in (("neg", TOP), ("pos", BOTTOM)):
             if not span.bars_at(x, face):
                 raise InputError(f"{span.id}: there are no {face} bars at the {side} face.")
-            mpr[f"{side}_{sign}"] = strength_at(span, x, face, probable=True, include_slab=include_slab,
+            mpr[f"{side}_{sign}"] = strength_at(span, x, face, probable=probable, include_slab=include_slab,
                                                 compression_steel=compression_steel).mn
     vp = {"L": (mpr["left_neg"] + mpr["right_pos"]) / span.ln * 1000.0,
           "R": (mpr["left_pos"] + mpr["right_neg"]) / span.ln * 1000.0}
@@ -111,7 +112,7 @@ def capacity_shear(span: Span, include_slab: bool = False, compression_steel: bo
 
 def pieces(span: Span) -> List[Piece]:
     """Split the span at the stirrup zones, at the ends of the 2h regions and at midspan."""
-    two_h = 2.0 * span.h
+    two_h = 2.0 * span.h if span.rules.hoops or span.rules.vc_rule else 0.0
     zones = span.sorted_zones()
     cuts = [0.0, span.ln, span.ln / 2.0]
     cuts += [x for x in (two_h, span.ln - two_h) if 0.0 < x < span.ln]
@@ -156,7 +157,8 @@ def piece_strength(span: Span, piece: Piece) -> PieceStrength:
     return PieceStrength(
         d=d,
         vc=mat.vc_nominal(span.fc, span.lam, span.bw, d, rho, av_min_ok) / 1000.0,
-        vs=mat.vs_nominal(piece.zone.av, span.fyt, d, piece.zone.s) / 1000.0 if piece.zone else 0.0,
+        vs=mat.vs_nominal(piece.zone.av, span.fyt, d, piece.zone.s,
+                          span.rules.fyt_max) / 1000.0 if piece.zone else 0.0,
         limit_stress=mat.section_shear_limit(span.fc, 0.0, span.bw, d) / 1000.0,
         av_min_ok=av_min_ok,
     )
@@ -171,6 +173,8 @@ def piece_demand(cap: CapacityShear, piece: Piece) -> Tuple[float, str, float]:
 def vc_is_zero(span: Span, cap: CapacityShear) -> Dict[str, bool]:
     """18.6.5.2 for each 2h region: (a) the earthquake part is at least half of the maximum shear
     in the region, and (b) Pu < Ag f'c / 20. A missing Pu counts as zero, which is the safe side."""
+    if not span.rules.vc_rule:
+        return {"left": False, "right": False}
     low_axial = (span.pu or 0.0) * 1000.0 < span.bw * span.h * span.fc / 20.0
     result = {}
     for side, start, end in (("left", 0.0, min(2.0 * span.h, span.ln)),
@@ -182,3 +186,33 @@ def vc_is_zero(span: Span, cap: CapacityShear) -> Dict[str, bool]:
 
 def piece_has_vc(piece: Piece, zero: Dict[str, bool]) -> bool:
     return not (piece.hinge and any(zero[r] for r in piece.region.split("+")))
+
+
+def analysis_bounds(span: Span, piece: Piece, name: str) -> Tuple[Optional[float], float]:
+    """Upper and lower bounds of the largest 'vu' or 'vu_2e' in a piece.
+
+    The upper bound also takes the closest section on each side, and is None if a side has none. A single section
+    inside the piece, such as midspan, can prove that the piece fails but not that it complies.
+    """
+    given = sorted((d.x, abs(getattr(d, name))) for d in span.demands if getattr(d, name) is not None)
+    inside = [v for x, v in given if piece.start - TOL <= x <= piece.end + TOL]
+    before = [(x, v) for x, v in given if x <= piece.start + TOL]
+    after = [(x, v) for x, v in given if x >= piece.end - TOL]
+    lower = max(inside, default=0.0)
+    if not before or not after:
+        return None, lower
+    edges = [v for x, v in before if x == before[-1][0]] + [v for x, v in after if x == after[0][0]]
+    return max(inside + edges), lower
+
+
+def design_bounds(span: Span, cap: CapacityShear, piece: Piece) -> Tuple[Optional[float], float]:
+    """Bounds of the shear that sets the stirrup limits of a piece. They are equal under capacity design."""
+    if span.rules.capacity is None:
+        return analysis_bounds(span, piece, "vu")
+    ve = piece_demand(cap, piece)[0] if cap.gravity is not None else None
+    if span.rules.capacity == "mpr":
+        return ve, ve or 0.0
+    # 18.4.2.3: the lesser of (a) and (b)
+    upper, lower = analysis_bounds(span, piece, "vu_2e")
+    known = [v for v in (ve, upper) if v is not None]
+    return min(known, default=None), min(ve, lower) if ve is not None else 0.0

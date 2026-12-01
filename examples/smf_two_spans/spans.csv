@@ -1,3 +1,3 @@
-span_id,level,axis,ln,bw,h,cover,fc,fy,fyt,w_dead,w_live,sds,f_live,c1_left,c2_left,c1_right,c2_right,overhang_left,overhang_right,first_hoop_left,first_hoop_right
-B1,L2,1,7000,350,600,40,28,420,420,30,12,1.0,1.0,600,600,600,600,0,0,50,50
-B2,L2,1,7000,350,600,40,28,420,420,30,12,1.0,1.0,600,600,600,600,0,0,50,50
+span_id,level,axis,ln,bw,h,cover,fc,fy,fyt,w_dead,w_live,sds,f_live,c1_left,c2_left,c1_right,c2_right,overhang_left,overhang_right,first_hoop_left,first_hoop_right,core_cover_left,core_cover_right,d_agg
+B1,L2,1,7000,350,600,40,28,420,420,30,12,1.0,1.0,600,600,600,600,0,0,50,50,50,50,19
+B2,L2,1,7000,350,600,40,28,420,420,30,12,1.0,1.0,600,600,600,600,0,0,50,50,50,50,19

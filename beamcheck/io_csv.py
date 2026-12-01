@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from .checks import SpanReport
-from .model import BarGroup, Demand, InputError, Span, StirrupZone
+from .model import BarGroup, Demand, InputError, Span, Splice, StirrupZone
 from .units import SI, Units
 
 # column -> kind of quantity
@@ -25,13 +25,18 @@ SPAN_OPTIONAL = {
     "c1_left": "length", "c2_left": "length", "c1_right": "length", "c2_right": "length",
     "overhang_left": "length", "overhang_right": "length",
     "first_hoop_left": "length", "first_hoop_right": "length",
+    "core_cover_left": "length", "core_cover_right": "length", "d_agg": "number", "skin_spacing": "length",
 }
 BAR_REQUIRED = {"span_id": "text", "face": "text", "n": "integer", "db": "number"}
-BAR_OPTIONAL = {"layer": "integer", "x_start": "length", "x_end": "length", "y": "length"}
+BAR_OPTIONAL = {"layer": "integer", "x_start": "length", "x_end": "length", "y": "length",
+                "start": "text", "end": "text", "embed_start": "length", "embed_end": "length", "length": "length"}
 ZONE_REQUIRED = {"span_id": "text", "db": "number", "legs": "integer", "s": "length"}
-ZONE_OPTIONAL = {"x_start": "length", "x_end": "length", "closed": "flag"}
+ZONE_OPTIONAL = {"x_start": "length", "x_end": "length", "closed": "flag", "seismic_hooks": "flag",
+                 "leg_spacing": "length"}
 DEMAND_REQUIRED = {"span_id": "text", "x": "length"}
-DEMAND_OPTIONAL = {"mu_pos": "moment", "mu_neg": "moment", "vu": "force"}
+DEMAND_OPTIONAL = {"mu_pos": "moment", "mu_neg": "moment", "vu": "force", "vu_2e": "force"}
+SPLICE_REQUIRED = {"span_id": "text", "face": "text", "db": "number", "x_start": "length", "x_end": "length"}
+SPLICE_OPTIONAL = {"layer": "integer", "class_a": "flag"}
 
 FLAGS = {"yes": True, "true": True, "1": True, "no": False, "false": False, "0": False}
 
@@ -96,8 +101,8 @@ def _group(rows: List[dict], cls, known: set, file_name: str) -> Dict[str, list]
     return groups
 
 
-def read_spans(spans_csv, bars_csv, stirrups_csv, demands_csv=None,
-               units: Units = SI) -> Tuple[List[Span], Dict[str, str]]:
+def read_spans(spans_csv, bars_csv, stirrups_csv, demands_csv=None, units: Units = SI,
+               splices_csv=None) -> Tuple[List[Span], Dict[str, str]]:
     """Return the valid spans and, for the others, their id and error message.
 
     Errors in the files themselves (columns, cells, unknown spans) stop the run with InputError.
@@ -121,13 +126,18 @@ def read_spans(spans_csv, bars_csv, stirrups_csv, demands_csv=None,
     if demands_csv:
         demands = _group(read_table(demands_csv, DEMAND_REQUIRED, DEMAND_OPTIONAL, units), Demand, known,
                          Path(demands_csv).name)
+    splices: Dict[str, list] = {}
+    if splices_csv:
+        splices = _group(read_table(splices_csv, SPLICE_REQUIRED, SPLICE_OPTIONAL, units), Splice, known,
+                         Path(splices_csv).name)
 
     spans, errors = [], {}
     for row in rows:
         span_id = row.pop("span_id")
         try:
             spans.append(Span(id=span_id, bars=tuple(bars.get(span_id, ())), stirrups=tuple(zones.get(span_id, ())),
-                              demands=tuple(demands.get(span_id, ())), **row))
+                              demands=tuple(demands.get(span_id, ())),
+                              splices=tuple(splices.get(span_id, ())), **row))
         except InputError as exc:
             errors[span_id] = str(exc)
     return spans, errors

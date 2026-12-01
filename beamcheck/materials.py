@@ -1,8 +1,8 @@
 """Code coefficients in SI units (N, mm, MPa).
 
 Every value is taken from ACI CODE-318M-25 (the SI edition), never converted from the
-inch-pound edition. Each one names its provision. See docs/code_basis.md for the two places
-where the SI edition has a misprint and the value used instead.
+inch-pound edition. Each one names its provision. See docs/code_basis.md for the misprints of
+the SI edition and the values used instead.
 """
 from __future__ import annotations
 
@@ -14,8 +14,7 @@ PHI_SHEAR = 0.75      # Table 21.2.1(b)
 MPR_FACTOR = 1.25     # definition of Mpr: tensile stress of at least 1.25 fy
 
 FC_MIN_SMF = 21.0     # Table 19.2.1.1, special moment frames
-FY_MAX_SMF = 550.0    # Table 20.2.2.4(a), flexure, special moment frames
-FYT_MAX_SMF = 550.0   # Table 20.2.2.4(a), shear, special moment frames
+FC_MIN = 17.0         # Table 19.2.1.1, general
 FY_MAX_AS_MIN = 550.0  # 9.6.1.2 (80,000 psi)
 SQRT_FC_MAX = 8.3     # 22.5.3.1, MPa
 
@@ -93,9 +92,9 @@ def vc_nominal(fc: float, lam: float, bw: float, d: float, rho_w: float, has_av_
     return stress * bw * d
 
 
-def vs_nominal(av: float, fyt: float, d: float, s: float) -> float:
-    """Eq. (22.5.8.5.3), N."""
-    return av * min(fyt, FYT_MAX_SMF) * d / s
+def vs_nominal(av: float, fyt: float, d: float, s: float, fyt_max: float) -> float:
+    """Eq. (22.5.8.5.3), N. fyt_max comes from the frame type (Table 20.2.2.4(a))."""
+    return av * min(fyt, fyt_max) * d / s
 
 
 def section_shear_limit(fc: float, vc: float, bw: float, d: float) -> float:
@@ -106,6 +105,19 @@ def section_shear_limit(fc: float, vc: float, bw: float, d: float) -> float:
 def av_min_threshold(fc: float, lam: float, bw: float, d: float) -> float:
     """9.6.3.1 without phi, N. The SI edition omits the 0.083 factor; see docs/code_basis.md."""
     return 0.083 * lam * math.sqrt(fc) * bw * d
+
+
+def s_max_legs(vs_required: float, fc: float, bw: float, d: float) -> float:
+    """Table 9.7.6.2.2, spacing of legs across the width, mm."""
+    if vs_required <= 0.33 * math.sqrt(fc) * bw * d:
+        return min(d, 600.0)
+    return min(d / 2.0, 300.0)
+
+
+def s_max_crack(fy: float, cc: float) -> float:
+    """Table 24.3.2 with fs = 2/3 fy (24.3.2.1), mm."""
+    fs = 2.0 * fy / 3.0
+    return min(380.0 * 280.0 / fs - 2.5 * cc, 300.0 * 280.0 / fs)
 
 
 def s_max_shear(vs_required: float, fc: float, bw: float, d: float) -> float:

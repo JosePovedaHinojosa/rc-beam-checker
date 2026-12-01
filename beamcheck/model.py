@@ -13,8 +13,12 @@ import math
 from dataclasses import dataclass
 from typing import Optional, Tuple
 
+from .frames import RULES, FrameRules
+
 TOP, BOTTOM = "top", "bottom"
 TOL = 1.0  # mm
+HOOK, STRAIGHT, THROUGH = "hook", "straight", "through"
+ENDS = (HOOK, STRAIGHT, THROUGH)
 
 
 class InputError(ValueError):
@@ -36,6 +40,12 @@ class BarGroup:
     x_start: float = 0.0
     x_end: Optional[float] = None   # None = right face
     y: Optional[float] = None       # None = from cover, stirrup and layer
+    # at an end that reaches the support: 'hook', 'straight' or 'through', and the length beyond the support face
+    start: Optional[str] = None
+    end: Optional[str] = None
+    embed_start: Optional[float] = None
+    embed_end: Optional[float] = None
+    length: Optional[float] = None  # whole bar, to flag bars longer than the stock length
 
     @property
     def area(self) -> float:
@@ -52,10 +62,24 @@ class StirrupZone:
     legs: int
     s: float
     closed: Optional[bool] = None   # hoops or closed stirrups per 18.6.4.3; None = not given
+    seismic_hooks: Optional[bool] = None   # at both ends of the stirrups
+    leg_spacing: Optional[float] = None    # largest distance between legs across the width, center to center
 
     @property
     def av(self) -> float:
         return self.legs * bar_area(self.db)
+
+
+@dataclass(frozen=True)
+class Splice:
+    """Tension lap splice. db is the larger of the two bars, which is conservative."""
+
+    face: str
+    db: float
+    x_start: float
+    x_end: float
+    layer: int = 1
+    class_a: bool = False           # Table 25.5.2.1: both conditions for Class A are met
 
 
 @dataclass(frozen=True)
@@ -66,9 +90,10 @@ class Demand:
     mu_pos: Optional[float] = None
     mu_neg: Optional[float] = None
     vu: Optional[float] = None
+    vu_2e: Optional[float] = None   # IMF only: shear with E doubled (18.4.2.3(b))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, eq=False)     # compared and cached by identity, which is much faster
 class Span:
     id: str
     ln: float
@@ -111,12 +136,18 @@ class Span:
     first_hoop_left: Optional[float] = None  # distance from the support face
     first_hoop_right: Optional[float] = None
     demands: Tuple[Demand, ...] = ()
+    splices: Tuple[Splice, ...] = ()
+    d_agg: Optional[float] = None            # nominal maximum aggregate size
+    skin_spacing: Optional[float] = None     # vertical spacing of the skin bars, for h > 900 mm
+    core_cover_left: Optional[float] = None  # from the far column face to the joint core
+    core_cover_right: Optional[float] = None
 
     def __post_init__(self) -> None:
         self._check_numbers()
         self._check_bars()
         self._check_stirrups()
         self._check_loads()
+        self._check_splices()
         for dem in self.demands:
             if not -TOL <= dem.x <= self.ln + TOL:
                 raise InputError(f"{self.id}: demand at x = {dem.x:g} is outside the span (ln = {self.ln:g}).")
@@ -129,14 +160,15 @@ class Span:
                 raise InputError(f"{self.id}: {name} must be greater than zero (got {value}).")
         for name in ("w_dead", "w_live", "w_snow", "sds", "f_live", "vg_left", "vg_right", "pu", "slab_as", "slab_fy",
                      "slab_y", "bf", "hf", "c1_left", "c2_left", "c1_right", "c2_right", "overhang_left",
-                     "overhang_right", "first_hoop_left", "first_hoop_right", "layer_gap"):
+                     "overhang_right", "first_hoop_left", "first_hoop_right", "layer_gap", "d_agg", "skin_spacing", "core_cover_left",
+                     "core_cover_right"):
             value = getattr(self, name)
             if value is not None and not math.isfinite(value):
                 raise InputError(f"{self.id}: {name} is not a finite number.")
             if value is not None and value < 0 and name != "pu":
                 raise InputError(f"{self.id}: {name} cannot be negative (got {value:g}).")
-        if self.frame_type.upper() != "SMF":
-            raise InputError(f"{self.id}: frame type '{self.frame_type}' is not supported yet; only SMF is.")
+        if self.frame_type.upper() not in RULES:
+            raise InputError(f"{self.id}: frame type '{self.frame_type}' is not one of {', '.join(RULES)}.")
         if (self.bf is None) != (self.hf is None):
             raise InputError(f"{self.id}: give both bf and hf, or neither.")
         if self.bf is not None and (self.bf < self.bw or not 0 < self.hf < self.h):
@@ -152,6 +184,16 @@ class Span:
             if b.n < 1 or b.db <= 0 or b.layer < 1:
                 raise InputError(f"{self.id}: every bar group needs n >= 1, db > 0 and layer >= 1.")
             self._check_range("bar group", b.x_start, b.x_end)
+            for kind, embed, reaches, name in ((b.start, b.embed_start, b.x_start <= TOL, "start"),
+                                               (b.end, b.embed_end, self.end_of(b) >= self.ln - TOL, "end")):
+                if kind is not None and kind not in ENDS:
+                    raise InputError(f"{self.id}: bar {name} must be one of {', '.join(ENDS)} (got '{kind}').")
+                if (kind is not None or embed is not None) and not reaches:
+                    raise InputError(f"{self.id}: {name} and embed_{name} only apply to bars that reach that support.")
+                if embed is not None and (kind not in (HOOK, STRAIGHT) or embed < 0):
+                    raise InputError(f"{self.id}: embed_{name} needs a hook or straight {name} and cannot be negative.")
+            if b.length is not None and b.length <= 0:
+                raise InputError(f"{self.id}: bar length must be greater than zero.")
             if b.y is not None and not 0 < b.y < self.h:
                 raise InputError(f"{self.id}: bar position y = {b.y:g} is outside the section.")
         for b in self.bars:
@@ -162,6 +204,8 @@ class Span:
         for z in self.stirrups:
             if z.db <= 0 or z.legs < 2 or z.s <= 0:
                 raise InputError(f"{self.id}: every stirrup zone needs db > 0, at least 2 legs and s > 0.")
+            if z.leg_spacing is not None and z.leg_spacing <= 0:
+                raise InputError(f"{self.id}: leg_spacing must be greater than zero.")
             self._check_range("stirrup zone", z.x_start, z.x_end)
         zones = self.sorted_zones()
         for a, b in zip(zones, zones[1:]):
@@ -173,6 +217,13 @@ class Span:
         if start < -TOL or stop > self.ln + TOL or stop <= start:
             raise InputError(f"{self.id}: {what} from {start:g} to {stop:g} does not fit in the span (ln = {self.ln:g}).")
 
+    def _check_splices(self) -> None:
+        for sp in self.splices:
+            if sp.face not in (TOP, BOTTOM) or sp.db <= 0 or sp.layer < 1:
+                raise InputError(f"{self.id}: every splice needs a face (top or bottom), db > 0 and layer >= 1.")
+            if sp.x_end <= sp.x_start:
+                raise InputError(f"{self.id}: a splice must end after it starts.")
+
     def _check_loads(self) -> None:
         given = (self.vg_left is not None, self.vg_right is not None)
         if given[0] != given[1]:
@@ -181,6 +232,10 @@ class Span:
             raise InputError(f"{self.id}: give line loads or Vg, not both.")
 
     # ---------------------------------------------------------------- geometry
+    @property
+    def rules(self) -> FrameRules:
+        return RULES[self.frame_type.upper()]
+
     def end_of(self, item) -> float:
         return self.ln if item.x_end is None else min(item.x_end, self.ln)
 

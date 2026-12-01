@@ -3,7 +3,7 @@ import pytest
 
 from beamcheck import materials as mat
 from beamcheck.checks import INCOMPLETE, NG, NO_DATA, OK, WARN, check_span
-from beamcheck.model import BOTTOM, TOP, BarGroup, Demand, StirrupZone
+from beamcheck.model import BOTTOM, HOOK, THROUGH, TOP, BarGroup, Demand, StirrupZone
 
 
 def find(report, check, text=""):
@@ -16,7 +16,13 @@ def states(report, check, text=""):
 
 def test_complete_span_is_ok(make_span):
     demands = (Demand(0.0, 40.0, 150.0, 120.0),)
-    report = check_span(make_span(demands=demands))
+    bars = (BarGroup(4, 20.0, TOP, start=THROUGH, end=HOOK, embed_end=450.0),
+            BarGroup(3, 20.0, BOTTOM, start=THROUGH, end=HOOK, embed_end=450.0))
+    zones = tuple(StirrupZone(a, b, 10.0, 2, s, closed, seismic_hooks=True, leg_spacing=210.0)
+                  for a, b, s, closed in ((0.0, 1200.0, 100.0, True), (1200.0, 4800.0, 200.0, False),
+                                          (4800.0, None, 100.0, True)))
+    report = check_span(make_span(demands=demands, bars=bars, stirrups=zones, d_agg=19.0, c1_left=500.0,
+                                  c1_right=500.0, core_cover_left=50.0, core_cover_right=50.0))
     assert report.status == OK, [r for r in report.results if r.status != OK]
 
 
@@ -71,7 +77,7 @@ def test_materials(make_span):
 
 
 def test_stirrup_strength_never_uses_more_than_the_limit():
-    assert mat.vs_nominal(157.0, 690.0, 540.0, 100.0) == mat.vs_nominal(157.0, 550.0, 540.0, 100.0)
+    assert mat.vs_nominal(157.0, 690.0, 540.0, 100.0, 550.0) == mat.vs_nominal(157.0, 550.0, 540.0, 100.0, 550.0)
 
 
 def test_two_continuous_bars(make_span):
@@ -148,7 +154,7 @@ def test_closed_hoops_within_2h(make_span, closed, status):
 def test_demand_at_a_cut_off_uses_the_weaker_side(make_span):
     bars = (BarGroup(2, 20.0, TOP), BarGroup(4, 20.0, TOP, x_end=2000.0), BarGroup(3, 20.0, BOTTOM))
     at_cut = check_span(make_span(bars=bars, demands=(Demand(2000.0, mu_neg=200.0),)))
-    before = check_span(make_span(bars=bars, demands=(Demand(1900.0, mu_neg=200.0),)))
+    before = check_span(make_span(bars=bars, demands=(Demand(800.0, mu_neg=200.0),)))
     assert states(at_cut, "flexure", "top") == {NG}
     assert states(before, "flexure", "top") == {OK}
 
