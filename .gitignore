@@ -1,0 +1,23 @@
+# Claude Code internal files
+.claude/
+CLAUDE.md
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Generated outputs and personal projects
+out/
+outputs/
+outputs_*/
+personal-projects/
+
+# IDEs and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
