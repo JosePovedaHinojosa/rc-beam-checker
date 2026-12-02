@@ -22,7 +22,7 @@ NOT_COVERED = (
 )
 
 
-@dataclass
+@dataclass(frozen=True)
 class Options:
     include_slab: bool = False         # slab steel in Mpr; off by default
     compression_steel: bool = True
@@ -251,10 +251,7 @@ def _capacity_shear(span: Span, cap: sh.CapacityShear, zero, options: Options) -
     moment = "Mpr" if rules.capacity == "mpr" else "Mn"
     slab = "with slab steel" if options.include_slab else "without slab steel"
     for piece in sh.pieces(span):
-        strength = sh.piece_strength(span, piece)
-        vc = strength.vc if zero is None or sh.piece_has_vc(piece, zero) else 0.0
-        capacity = mat.PHI_SHEAR * (vc + strength.vs)
-        limit = mat.PHI_SHEAR * (vc + strength.limit_stress)
+        capacity, limit, vc, strength = sh.design_strength(span, piece, zero)
         place = f"{where(piece.start, piece.end)}{', 2h' if piece.hinge else ''}"
         upper, lower = sh.design_bounds(span, cap, piece)
         note = "18.4.2.3(b), E doubled"

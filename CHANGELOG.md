@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0 — 2026-12-02
+
+Web app, ETABS forces and PDF reports (phase 3).
+
+- `app.py` (Streamlit): span table with filters, checks and figures of the selected span, and downloads. The checks are cached, so hundreds of spans stay responsive.
+- Figures of each span: elevation, shear along the span (Ve against φVn per stirrup zone) and flexural strength along the span with the developed steel.
+- PDF reports: a summary of every span and the detailed report of selected spans.
+- Import of the ETABS table "Element Forces - Beams" (CSV, pasted or XLSX) through a map of spans: envelope of the design combinations, Vu with E doubled and Vg at the faces from a gravity combination. Units are read from the export.
+- Command line: `--etabs`, `--etabs-map`, `--gravity-combo`, `--e2-combos`, `--pdf` and `--pdf-spans`.
+- `write_spans` writes a spans file, for example with the Vg taken from ETABS.
+
 ## 0.2.0 — 2026-12-01
 
 Detailing and frame types (phase 2).

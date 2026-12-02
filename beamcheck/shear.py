@@ -164,6 +164,13 @@ def piece_strength(span: Span, piece: Piece) -> PieceStrength:
     )
 
 
+def design_strength(span: Span, piece: Piece, zero: Optional[Dict[str, bool]]) -> Tuple[float, float, float, PieceStrength]:
+    """phi Vn, phi times the section limit (22.5.1.2) and the Vc used, all in kN, with the strength of the piece."""
+    st = piece_strength(span, piece)
+    vc = st.vc if zero is None or piece_has_vc(piece, zero) else 0.0
+    return mat.PHI_SHEAR * (vc + st.vs), mat.PHI_SHEAR * (vc + st.limit_stress), vc, st
+
+
 def piece_demand(cap: CapacityShear, piece: Piece) -> Tuple[float, str, float]:
     """Largest demand in the piece, its sway and its position. Vg is linear between cuts, so the ends govern."""
     ends = [(*cap.demand(piece.start, +1), piece.start), (*cap.demand(piece.end, -1), piece.end)]

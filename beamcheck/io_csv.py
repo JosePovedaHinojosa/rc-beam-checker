@@ -144,6 +144,26 @@ def read_spans(spans_csv, bars_csv, stirrups_csv, demands_csv=None, units: Units
 
 
 # -------------------------------------------------------------------- output
+def write_spans(handle, spans: List[Span], units: Units = SI) -> None:
+    """spans.csv with every column that some span uses, in the given units. Bars and stirrups are not included."""
+    kinds = {**SPAN_REQUIRED, **SPAN_OPTIONAL}
+    used = [name for name in kinds if name == "span_id" or any(
+        getattr(s, name, None) not in (None, "") for s in spans)]
+    writer = csv.writer(handle, lineterminator="\n")
+    writer.writerow(used)
+    for s in spans:
+        row = []
+        for name in used:
+            value = s.id if name == "span_id" else getattr(s, name)
+            kind = kinds[name]
+            if value is None or kind == "text":
+                row.append("" if value is None else value)
+            else:
+                factor = 1.0 if kind in ("number", "integer") else getattr(units, kind)
+                row.append(f"{value / factor:.6g}")
+        writer.writerow(row)
+
+
 def _number(value: Optional[float], digits: int = 3) -> str:
     if value is None:
         return ""

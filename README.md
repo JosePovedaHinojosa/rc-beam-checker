@@ -4,7 +4,7 @@ ACI 318-25 checks for reinforced concrete beams, **span by span**, using the act
 
 It complements [rc-column-checker](https://github.com/JosePovedaHinojosa/rc-column-checker), which stores one beam section per column face and therefore has no span, no stirrup zones and no beam shear check.
 
-**Version 0.2.0 covers special (SMF), intermediate (IMF) and ordinary (OMF) moment frames and beams outside the seismic system, from the command line.** A web interface comes in a later phase.
+**Version 0.3.0 covers special (SMF), intermediate (IMF) and ordinary (OMF) moment frames and beams outside the seismic system.** It runs as a web app or from the command line, reads the beam forces exported by ETABS and writes PDF reports.
 
 > This tool supports an engineering review. It does not replace the judgment of the engineer of record. Check the input, the assumptions and the list of what is not checked.
 
@@ -40,9 +40,48 @@ It complements [rc-column-checker](https://github.com/JosePovedaHinojosa/rc-colu
 
 A span is **NG** if any check is NG, **INCOMPLETE** if data is missing, and **OK** only if every check is complete. **ERROR** means that the input of the span is inconsistent; the other spans are still checked.
 
+## Web app
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+- **Input:** the CSV files described below, or the example. The ETABS forces are optional (see below).
+- **Spans:** a table of every span with its status, governing check and shear D/C, filtered by level, axis, status or failing check.
+- **Selected span:** every check with its provision, demand, capacity and ratio, and three figures. The elevation shows the bars with their ends, the stirrup zones, the lap splices and the 2h regions. The shear figure compares Ve with φVn in each stirrup zone, and the flexure figure shows φMn with the developed steel against Mu.
+- **Downloads:** results.csv, summary.csv, a summary PDF, the PDF of one span or of the filtered spans, and, with ETABS forces, the demands and spans files that were built from them.
+
+The checks run once per set of files and options. With 450 spans, the first run takes a few seconds; after that, filters and spans change at once.
+
+## Forces from ETABS
+
+Export the table **Element Forces - Beams** as CSV or XLSX, or copy it from Excel. A **map** file links each ETABS beam to a span:
+
+| Column | Meaning |
+|---|---|
+| **span_id, story** | The span, and the ETABS story of the beam |
+| **beam** or **unique_name** | The ETABS label or unique name of the beam object |
+| face_station | ETABS station of the left support face, in the length unit of the table. Blank: half of `c1_left`, because ETABS stations start at the joint. If a span is split into two objects, use one row per object; the second has a negative value, which places it inside the span |
+| reverse | `yes` if the ETABS i-end is at the right face of the span |
+
+- **Design combinations** give the envelope of Mu⁺, Mu⁻ and Vu at every station inside the span. **Combinations with E doubled** give `vu_2e` for IMF beams (18.4.2.3(b)).
+- **The gravity combination** gives Vg at each face, interpolated between stations, and replaces the line loads of those spans. For SMF it should be (1.2 + 0.2 SDS) D + f L.
+- **Units** are read from the units row of the export (kN-m, tonf-m, kgf-cm, N-mm, kip-ft or kip-in), or chosen.
+- **Sign of M3:** positive M3 is taken as positive moment (bottom in tension), the ETABS convention for a beam with its local axis 2 up. Under gravity, the end moments should be negative; the import warns if most of them are not. There is an option to reverse the sign.
+
+From the command line:
+
+```bash
+python main.py --spans spans.csv --bars bars.csv --stirrups stirrups.csv --etabs forces.xlsx --etabs-map map.csv \
+    --gravity-combo "GRAV" --e2-combos "2E1,2E2" --pdf --pdf-spans ng --outdir out
+```
+
+Without `--design-combos`, every combination except the gravity and E-doubled ones is used. The run also writes `demands_etabs.csv` and `spans_etabs.csv`. The example folder has an ETABS table (`etabs_forces.csv`) and its map, made with closed-form values: with them, Vg at the faces is 189 kN, the same as from the line loads.
+
 ## Quick start
 
-Python 3.11. The checks need only the standard library.
+Python 3.11. The checks need only the standard library; the app, the figures and the PDF reports need the packages in `requirements.txt`.
 
 ```bash
 cd examples/smf_two_spans
@@ -57,6 +96,7 @@ The example has one span that complies (B1) and one that does not (B2). The run 
 | `--slab-in-mpr` | Include the slab steel (`slab_as`) in Mpr⁻. Off by default; the summary shows which was used |
 | `--max-bar-length 12000` | Warn about bars whose `length` is longer than the stock length. Always in mm |
 | `--no-compression-steel` | Ignore the compression steel in Mn and Mpr, as in hand calculations |
+| `--pdf`, `--pdf-spans ng` | Write `summary.pdf`, and `spans.pdf` with the detailed report of the NG spans (or `all`, or a list of span ids) |
 
 The exit code is 0 when every span was checked, even if some are NG, and 1 if there was an input error.
 
